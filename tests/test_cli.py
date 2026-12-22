@@ -57,8 +57,8 @@ class Terminal(unittest.TestCase):
         self.assertFalse(self.colored(Tty(), {}, "--no-color"))
         self.assertFalse(self.colored(Tty(), {}, "--json"))
 
-    def test_accent_is_cyan(self):
-        self.assertEqual(cli.ACCENT, "\x1b[38;5;80m")
+    def test_accent_is_pink(self):
+        self.assertEqual(cli.ACCENT, "\x1b[38;5;205m")
 
 
 class CommandLine(unittest.TestCase):

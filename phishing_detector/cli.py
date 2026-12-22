@@ -8,7 +8,10 @@ import sys
 from . import __version__, urls
 from .score import analyse
 
-ACCENT = "\x1b[38;5;80m"
+ACCENT = "\x1b[38;5;205m"
+GOOD = "\x1b[38;5;84m"
+BAD = "\x1b[38;5;197m"
+POINTS = "\x1b[38;5;222m"
 DIM = "\x1b[38;5;245m"
 BOLD = "\x1b[1m"
 RESET = "\x1b[0m"
@@ -33,11 +36,11 @@ def render(report, color):
     lines = [paint(ACCENT, clean(report.url))]
     if report.final_url and report.final_url != report.url:
         lines.append(paint(ACCENT, "  -> " + clean(report.final_url)))
-    lines.append(paint(ACCENT + BOLD, f"Score {report.score}/100  {report.verdict.upper()}"))
+    lines.append(paint((BAD if report.verdict == "suspicious" else GOOD) + BOLD, f"Score {report.score}/100  {report.verdict.upper()}"))
     for reason in report.reasons:
         # A reason found after the score reached 100 has no points to show.
         points = "+%-3d" % reason["points"] if reason["points"] else " " * 4
-        lines.append(f"  {paint(ACCENT, points)} {clean(reason['reason'])}")
+        lines.append(f"  {paint(POINTS, points)} {clean(reason['reason'])}")
     if not report.reasons:
         lines.append("  no signs found by the checks that ran")
     for item in report.not_checked:
