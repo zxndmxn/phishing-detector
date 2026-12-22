@@ -93,6 +93,14 @@ class Scoring(unittest.TestCase):
         report = score("http://x@0x7f.1:81/")
         self.assertEqual((report.score, sum(r["points"] for r in report.reasons)), (100, 100))
 
+    def test_reasons_past_100_are_listed_without_points(self):
+        url = "http://examplebank.test@0x7f.1:81/"       # 110 points of signs
+        report = score(url)
+        self.assertEqual((report.score, report.reasons[-1]["points"]), (100, 0))
+        out = run([url])[1]
+        self.assertNotIn("+0", out)
+        self.assertIn("\n       " + report.reasons[-1]["reason"] + "\n", out)
+
     def test_exit_codes(self):
         self.assertEqual(run(["https://other.test"])[0], 0)
         self.assertEqual(run(["http://10.0.0.1"])[0], 1)

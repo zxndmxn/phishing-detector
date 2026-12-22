@@ -50,7 +50,8 @@ sender that it was opened. Use it only where you are authorized to.
 
 ## What is checked
 
-Each check counts once. The total stops at 100.
+Each check counts once. The score stops at 100: reasons found after that are
+still listed, without points (`"points": 0` in JSON).
 
 | Check | Points | Needs `--fetch` |
 |-------|-------:|:---:|

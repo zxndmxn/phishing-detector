@@ -35,7 +35,9 @@ def render(report, color):
         lines.append(paint(ACCENT, "  -> " + clean(report.final_url)))
     lines.append(paint(ACCENT + BOLD, f"Score {report.score}/100  {report.verdict.upper()}"))
     for reason in report.reasons:
-        lines.append(f"  {paint(ACCENT, '+%-3d' % reason['points'])} {clean(reason['reason'])}")
+        # A reason found after the score reached 100 has no points to show.
+        points = "+%-3d" % reason["points"] if reason["points"] else " " * 4
+        lines.append(f"  {paint(ACCENT, points)} {clean(reason['reason'])}")
     if not report.reasons:
         lines.append("  no signs found by the checks that ran")
     for item in report.not_checked:
