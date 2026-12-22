@@ -1,15 +1,149 @@
 # phishing-detector
 
-Score a URL or page for phishing signs.
+```
+$ phishing-detector http://paypa1-secure.test:8081/login
+http://paypa1-secure.test:8081/login
+Score 60/100  SUSPICIOUS
+  +45  'paypa1-secure' is made to look like 'paypal'
+  +15  unusual port 8081 for http
+  not checked: page and certificate (offline run; use --fetch)
+```
 
-**Language:** Python · **Interface:** CLI only · **Status:** planned
+By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev)
 
-## MVP (v0.1)
-- URL features (lookalike domain, punycode, IP host, long subdomains), cert age, form-to-foreign-domain
-- Optional page fetch: brand keywords, password forms, obfuscated JS
-- Score with reasons; JSON output
+A command-line tool that scores how suspicious a link looks, from 0 to 100,
+and gives a reason for every point.
+
+**A low score does not mean a link is safe.** It means the checks that ran
+found little. A phishing page on a hacked but ordinary-looking site, or one
+that builds itself with JavaScript, can score 0.
+
+## Install
+
+Python 3.12 or newer, no third-party packages at run time.
+
+```
+git clone https://github.com/zxndmxn/phishing-detector
+cd phishing-detector
+python3 -m phishing_detector 'http://example.com'
+```
+
+`pipx install .` adds the `phishing-detector` command.
+
+## Usage
+
+```
+phishing-detector [--fetch] [--json] [--no-color] URL
+```
+
+Quote the URL. Without `--fetch` nothing touches the network.
+
+**`--fetch` contacts the site.** Its owner sees your IP address and the time,
+and your DNS resolver sees the name. A link made for one recipient may tell the
+sender that it was opened. Use it only where you are authorized to.
+
+| Exit | Meaning |
+|-----:|---------|
+| 0 | low (score under 30) |
+| 1 | suspicious (score 30 or more) |
+| 2 | error, or `--fetch` could not read the whole page and the score is low |
+
+## What is checked
+
+Each check counts once. The total stops at 100.
+
+| Check | Points | Needs `--fetch` |
+|-------|-------:|:---:|
+| Host imitates a listed brand (lookalike characters, one typo, brand inside another domain or subdomain) | 30 to 45 | |
+| `@` in front of the real host, more if it looks like a domain | 35 + 10 | |
+| IP address as the host, more if disguised (`http://167772161/`) | 35 + 15 | |
+| Punycode host, more if one label mixes alphabets | 20 + 25 | |
+| Port other than 80 for http or 443 for https | 15 | |
+| Long subdomain (four or more labels, or over 30 characters) | 15 | |
+| Redirect to another domain | 10 | yes |
+| Certificate does not verify | 30 | yes |
+| Certificate under 7 days old, or under 30 | 15 or 10 | yes |
+| Password field, more if the page is plain HTTP | 10 + 20 | yes |
+| Form posts to another domain, more if it carries the password | 15 + 25 | yes |
+| Title or heading names a listed brand, more with a password field | 15 + 20 | yes |
+| Obfuscated inline JavaScript | 20 | yes |
+
+Anything that could not be checked is listed as `not checked` with the reason.
+Fetching only ever adds points to the offline score. With `--json`,
+`page_checked` is true only when the whole intended page was read.
+
+## How fetching is limited
+
+- Only public addresses. Loopback, private, link-local, carrier-grade NAT,
+  multicast, reserved and cloud metadata addresses are refused, including
+  IPv4-mapped and NAT64 forms. If any address for a name is refused, the name
+  is refused.
+- The connection goes to the exact address that was checked, so a second DNS
+  answer cannot redirect it. The certificate is still checked against the name.
+- Every redirect is checked again. At most 5 are followed.
+- 10 seconds for the whole fetch, 1 MiB of page.
+- GET only. No cookies, credentials or referrer. No JavaScript is run, no form
+  is submitted, and no script, image or stylesheet is downloaded.
+- Proxy environment variables are ignored, so `--fetch` needs direct access.
+- A page behind a certificate that does not verify is not requested.
+
+Text from links and pages is stripped of control and formatting characters
+before it is printed. Colour is used only on a terminal, and never when
+`NO_COLOR` is set or `TERM=dumb`.
+
+## How well it does
+
+`samples/` holds 26 made-up, labelled links and pages.
+`python3 samples/evaluate.py` scores them:
+
+| | Total | Wrong |
+|---|---:|---:|
+| Phishing samples | 14 | 3 missed |
+| Benign samples | 12 | 3 false alarms |
+
+Missed:
+
+- a password form on an ordinary domain that posts to itself, with an old
+  certificate and no brand name (scores 10)
+- a page on a shared host that builds its form with JavaScript (0)
+- a made-up "invoice" link with nothing unusual in its shape (0)
+
+False alarms:
+
+- a home router's admin page, because the host is an IP address (35)
+- a brand's own second domain that is not in its list (30)
+- a site that signs in through a separate identity provider (50)
+
+I wrote these samples alongside the rules, so they show how the tool behaves,
+not how accurate it is on real traffic. It has not been measured against live
+or collected phishing data.
+
+## Other limits
+
+- The brand list is short (`phishing_detector/brands.py`). Unlisted brands are
+  not recognised, and unlisted domains of listed brands can raise an alarm.
+- "Another domain" uses a short built-in suffix list, not the full Public
+  Suffix List, so some neighbouring sites can be treated as one owner.
+- Only inline scripts are read. Sites may show this tool a different page from
+  the one a browser gets.
+- The score is a fixed set of weights chosen by judgment, not a probability.
+
+## Development
+
+```
+python3 -m unittest
+```
+
+Tests use made-up `.test` names and a local server, and need the `openssl`
+command. The hook that lets them reach that server is a Python argument. No
+flag, environment variable or config file sets it.
 
 ## Rules
+
 - Small, single-purpose, works end to end before it grows.
 - Tests for the core logic. No telemetry.
 - Use only on systems you own or are authorized to test.
+
+## License
+
+MIT
