@@ -1,5 +1,7 @@
 """Put the checks together into one report."""
 
+import threading
+import time
 from dataclasses import asdict, dataclass, field
 
 from . import fetch as fetcher
@@ -62,6 +64,27 @@ def analyse(raw, fetch=False, brands=BRANDS, guard=None, context=None,
     return report
 
 
+def _within(deadline, work, *args):
+    """Run work(*args), giving up at the deadline."""
+    outcome = []
+
+    def run():
+        try:
+            outcome.append((work(*args), None))
+        except Exception as error:
+            outcome.append((None, error))
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(max(deadline - time.monotonic(), 0.05))
+    if not outcome:
+        raise TimeoutError
+    value, error = outcome[0]
+    if error:
+        raise error
+    return value
+
+
 def _fetched(report, url, result, brands, now):
     """Findings from a fetch. They only ever add to the offline ones."""
     findings = []
@@ -88,7 +111,10 @@ def _fetched(report, url, result, brands, now):
         report.skip(PAGE_CHECKS, result.error or "no page was downloaded")
         return findings
     try:
-        found, parsed = page.check_page(result.html, final, brands)
+        found, parsed = _within(result.deadline, page.check_page, result.html, final, brands)
+    except TimeoutError:
+        report.skip(PAGE_CHECKS, "reading the page took too long")
+        return findings
     except Exception as error:      # hostile markup must not end the run
         report.skip(PAGE_CHECKS, f"the page could not be parsed ({type(error).__name__})")
         return findings
@@ -97,8 +123,10 @@ def _fetched(report, url, result, brands, now):
         report.skip("rest of the page", result.partial)
     if result.status >= 400:
         report.skip("the intended page", f"the server answered HTTP {result.status}; only its error page was read")
-    if parsed.refresh:
-        report.skip("meta refresh target", f"not followed: {parsed.refresh[:200]}")
-    report.page_checked = not (result.partial or result.status >= 400 or parsed.refresh)
+    refresh = page.refresh_target(result.refresh or "") or parsed.refresh
+    if refresh:
+        source = "meta refresh target" if refresh == parsed.refresh else "refresh target (Refresh header)"
+        report.skip(source, f"not followed: {refresh[:200]}")
+    report.page_checked = not (result.partial or result.status >= 400 or refresh)
     report.skip("external and runtime content", "scripts are not run and other files are not downloaded")
     return findings

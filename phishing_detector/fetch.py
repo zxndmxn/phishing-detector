@@ -13,7 +13,7 @@ import zlib
 from dataclasses import dataclass, field
 from urllib.parse import urljoin
 
-from . import __version__, urls
+from . import __version__, charsets, urls
 from .netguard import Blocked, Guard
 
 MAX_REDIRECTS = 5
@@ -32,13 +32,17 @@ class Result:
     cert_start: float | None = None
     cert_error: str | None = None
     error: str | None = None                     # why there is no page
+    refresh: str | None = None                   # value of a Refresh header
+    deadline: float = 0.0                        # when the whole check must be done
 
 
 def fetch(url, guard=None, context=None, timeout=TIMEOUT, max_bytes=MAX_BYTES):
     guard = guard or Guard()
     context = context or ssl.create_default_context()
-    deadline = time.monotonic() + timeout
-    result = Result()
+    # The download gets most of the time; the rest is for reading the page.
+    start = time.monotonic()
+    deadline = start + timeout * 0.8
+    result = Result(deadline=start + timeout)
     try:
         for hop in range(MAX_REDIRECTS + 1):
             location = _request(url, guard, context, deadline, max_bytes, result)
@@ -119,6 +123,7 @@ def _request(url, guard, context, deadline, max_bytes, result):
         if response.status in REDIRECTS and location:
             return location
         result.final, result.status, result.cert_start = url, response.status, cert_start
+        result.refresh = response.getheader("Refresh")
         _read(response, deadline, max_bytes, result)
         return None
     finally:
@@ -160,24 +165,41 @@ def _read(response, deadline, max_bytes, result):
     encoding = (response.getheader("Content-Encoding") or "identity").strip().lower()
     if encoding in ("gzip", "x-gzip", "deflate"):
         try:
-            unpacker = zlib.decompressobj(wbits=47)     # gzip or zlib header
-            body = unpacker.decompress(bytes(body), max_bytes)
-            if not unpacker.eof:
-                if not body:
-                    result.error = "could not decompress the page"
-                    return
-                result.partial = result.partial or "the compressed page was cut short or too large"
+            body, problem = _inflate(bytes(body), max_bytes, result.deadline)
         except zlib.error:
             result.error = "could not decompress the page"
             return
+        if problem and not body:
+            result.error = "could not decompress the page"
+            return
+        result.partial = result.partial or problem
     elif encoding != "identity":
         result.error = f"unsupported content encoding ({encoding})"
         return
 
-    charset = response.headers.get_content_charset() or "utf-8"
-    if body[:2] in (b"\xff\xfe", b"\xfe\xff"):
-        charset = "utf-16"
-    try:
-        result.html = bytes(body).decode(charset, "replace")
-    except (LookupError, ValueError):
-        result.html = bytes(body).decode("utf-8", "replace")
+    text, problem = charsets.decode(bytes(body), response.headers.get_content_charset())
+    result.html = text
+    result.partial = result.partial or problem
+
+
+def _inflate(data, limit, deadline):
+    """Unpack every gzip member. Returns (bytes, why it is incomplete or None)."""
+    out, position = bytearray(), 0
+    while True:
+        unpacker = zlib.decompressobj(wbits=47)         # gzip or zlib header
+        while not unpacker.eof and position < len(data):
+            piece = data[position:position + 4096]      # small, so leftovers stay cheap to copy
+            position += len(piece)
+            out += unpacker.decompress(piece, limit + 1 - len(out))
+            if len(out) > limit:
+                return out[:limit], "the unpacked page is too large"
+        if not unpacker.eof:
+            return out, "the compressed page was cut short"
+        position -= len(unpacker.unused_data)
+        rest = data[position:position + 2]
+        if rest != b"\x1f\x8b":
+            if data[position:].strip(b"\0"):
+                return out, "unreadable bytes follow the compressed page"
+            return out, None
+        if time.monotonic() >= deadline:
+            return out, "unpacking ran out of time"

@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 
 from . import urls
 from .brands import BRANDS
-from .checks import Finding
+from .checks import Finding, fold
 
 # Each pattern is a sign of code that hides what it does. Ordinary minified
 # code should match none of them.
@@ -19,6 +19,25 @@ OBFUSCATION = (
     (r"(?:\\x[0-9a-fA-F]{2}){30}", "long run of escaped characters"),
     (r"\batob\s*\(\s*[\"'][A-Za-z0-9+/]{200}", "large encoded block"),
 )
+
+
+def refresh_target(value):
+    """Where a Refresh header or meta refresh sends the browser, or None."""
+    match = re.match(r"[\t\n\f\r ]*(?=[0-9.])[0-9]*[0-9.]*", value)
+    if not match:
+        return None
+    rest = value[match.end():]
+    if rest and rest[0] not in ";, \t\n\f\r":
+        return None
+    rest = rest.lstrip("\t\n\f\r ")
+    if rest[:1] in (";", ","):
+        rest = rest[1:].lstrip("\t\n\f\r ")
+    named = re.match(r"(?i)url[\t\n\f\r ]*=[\t\n\f\r ]*", rest)    # "url=" is optional
+    if named:
+        rest = rest[named.end():]
+    if rest[:1] in ("'", '"'):
+        rest = rest[1:].partition(rest[0])[0]
+    return rest.strip() or None
 
 
 class Page(HTMLParser):
@@ -49,9 +68,7 @@ class Page(HTMLParser):
         elif tag == "base" and self.base is None:
             self.base = a.get("href") or None
         elif tag == "meta" and a.get("http-equiv", "").lower() == "refresh":
-            match = re.search(r"url\s*=\s*['\"]?([^'\"]+)", a.get("content", ""), re.I)
-            if match:
-                self.refresh = match.group(1)
+            self.refresh = self.refresh or refresh_target(a.get("content", ""))
         elif tag == "script":
             self._script = True
             self.scripts.append("")
@@ -125,12 +142,16 @@ def check_page(html, url, brands=BRANDS):
             if form["password"]:
                 out.append(Finding("foreign-password", 25, f"the password is sent to another domain ({where[0]})"))
 
-    headline = " ".join(" ".join(page.headline).split()).lower()
+    written = " ".join(" ".join(page.headline).split())
+    headline, plain = fold(written), written.lower()
     for brand in brands:
         if urls.site(url) in brand.domains:
             continue
-        if any(re.search(rf"\b{re.escape(w)}\b", headline) for w in brand.words):
-            out.append(Finding("brand-words", 15, f"the title or heading names '{brand.name}' on an unlisted domain"))
+        named = [w for w in brand.words if re.search(rf"\b{re.escape(w)}\b", headline)]
+        if named:
+            how = "" if any(w in plain for w in named) else ", spelled with hidden or lookalike characters"
+            out.append(Finding("brand-words", 15,
+                               f"the title or heading names '{brand.name}' on an unlisted domain{how}"))
             if password:
                 out.append(Finding("brand-password", 20, f"a password is asked for under the name '{brand.name}'"))
             break

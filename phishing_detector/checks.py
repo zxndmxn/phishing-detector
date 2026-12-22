@@ -5,7 +5,7 @@ import unicodedata
 from dataclasses import dataclass
 
 from .brands import BRANDS
-from .urls import DEFAULT_PORTS, split_host, unicode_label
+from .urls import DEFAULT_PORTS, hosting_suffix, split_host, unicode_label
 
 
 @dataclass(frozen=True)
@@ -15,10 +15,12 @@ class Finding:
     reason: str
 
 
-LURES = ("account", "login", "logon", "secure", "security", "signin", "support", "update", "verify")
+LURES = ("account", "help", "login", "logon", "secure", "security", "signin", "support", "update", "verify")
 
 # Cyrillic and Greek letters that look like Latin ones, then ASCII swaps.
-_HOMOGLYPHS = str.maketrans("аеорсухіјѕԁԛԝһӏɡαοερνι", "aeopcyxijsdqwhlgaoepvi")
+_HOMOGLYPHS = str.maketrans("аеорсухіјѕԁԛԝһӏɡαοερνιɑ", "aeopcyxijsdqwhlgaoepvia")
+# Capitals whose small letters look nothing like the Latin one.
+_CAPITALS = str.maketrans("АВЕКМНОРСТХУΑΒΕΖΗΙΚΜΝΟΡΤΥΧ", "abekmhopctxyabezhikmnoptyx")
 
 
 def skeletons(label):
@@ -43,33 +45,85 @@ def one_edit(a, b):
         a[i:i + 2] == b[i:i + 2][::-1] and a[i + 2:] == b[i + 2:])
 
 
+def fold(text):
+    """Text with accents, hidden characters and lookalike letters undone."""
+    text = unicodedata.normalize("NFKD", text)
+    text = "".join(c for c in text if unicodedata.category(c) not in ("Mn", "Cf"))
+    return text.translate(_CAPITALS).casefold().translate(_HOMOGLYPHS)
+
+
+def _i_for_l(token, name):
+    """True for "appie": a capital I, lowercased, standing in for an l."""
+    return (len(name) >= 5 and token != name and len(token) == len(name)
+            and all(a == b or (a, b) == ("i", "l") for a, b in zip(token, name)))
+
+
+def _joined(token, name, want):
+    """Sign of a brand written together with a sign-in word, or None."""
+    for word in LURES:
+        if token.startswith(word):
+            rest = token[len(word):]
+        elif token.endswith(word):
+            rest = token[:-len(word)]
+        else:
+            continue
+        if rest == name:
+            return 30, f"brand '{name}' joined with a sign-in word ({token})"
+        if rest and skeletons(rest) & want:
+            return 45, f"'{token}' is made to look like '{name}' with a sign-in word"
+    return None
+
+
 def _lookalike(subdomain, domain, brands):
     """The strongest brand-imitation sign in a host name, or None."""
     main = unicode_label(domain.split(".")[0])
+    ending = domain.partition(".")[2]
+    hosted = hosting_suffix(".".join([*subdomain, domain])) is not None
     subs = [unicode_label(s) for s in subdomain]
     official = {d for b in brands for d in b.domains}
     if domain in official:
         return None
     found = []
+    sub_tokens = [t for s in subs for t in (s, *s.split("-"))]
     for brand in brands:
         name = brand.name
         want = skeletons(name)
         tokens = [main, *main.split("-")]
         if any(t != name and skeletons(t) & want for t in tokens):
             found.append((45, f"'{main}' is made to look like '{name}'"))
-        elif main == name:
-            found.append((30, f"'{name}' on a domain not listed for that brand ({domain})"))
         elif any("." + d + "." in "." + ".".join(subs) + "." for d in brand.domains):
             found.append((40, f"the real domain of '{name}' is used as a subdomain of {domain}"))
+        elif main == name:
+            if hosted:
+                found.append((35, f"'{name}' is a customer's name on shared hosting ({domain})"))
+            elif any(domain.startswith(d + ".") for d in brand.domains):
+                found.append((40, f"the real domain of '{name}' has another ending added ({domain})"))
+            elif ending in LURES:
+                found.append((30, f"brand '{name}' with a sign-in word as the ending ({domain})"))
+            else:       # flags a brand's own unlisted sites too: see README
+                found.append((30, f"'{name}' on an ending not listed for that brand ({domain})"))
+        elif any(_i_for_l(t, name) for t in tokens):
+            found.append((35, f"'{main}' has an 'i' where '{name}' has an 'l'"))
         elif len(name) >= 6 and any(one_edit(t, name) for t in tokens):
             found.append((35, f"'{main}' is one character away from '{name}'"))
         elif name in main.split("-"):
             found.append((30, f"brand '{name}' inside another domain ({domain})"))
         elif len(name) >= 5 and name in main and any(w in main.replace(name, "") for w in LURES):
             found.append((30, f"brand '{name}' joined with a sign-in word ({domain})"))
-        elif any(skeletons(t) & want for s in subs for t in (s, *s.split("-"))):
+        elif any(skeletons(t) & want for t in sub_tokens):
             found.append((35, f"brand '{name}' in a subdomain of {domain}"))
+        found += filter(None, (_joined(t, name, want) for t in (*tokens, *sub_tokens)))
     return max(found, key=lambda f: f[0], default=None)
+
+
+def _difference(host):
+    """Name the letters that are not what they look like."""
+    shown = "".join(map(unicode_label, host.split(".")))
+    odd = list(dict.fromkeys(c for c in shown if not c.isascii()))[:3]
+    if not odd:
+        return ""
+    names = ", ".join(f"{unicodedata.name(c, 'UNKNOWN')} (U+{ord(c):04X})" for c in odd)
+    return f"; it uses {names}; the real address is {host}"
 
 
 def _scripts(text):
@@ -105,5 +159,5 @@ def check_url(url, brands=BRANDS):
             add("mixed-script", 25, "one label mixes letters from different alphabets")
     hit = _lookalike(subdomain, domain, brands)
     if hit:
-        add("lookalike", *hit)
+        add("lookalike", hit[0], hit[1] + _difference(url.host))
     return out

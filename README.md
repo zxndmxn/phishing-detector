@@ -46,7 +46,7 @@ sender that it was opened. Use it only where you are authorized to.
 |-----:|---------|
 | 0 | low (score under 30) |
 | 1 | suspicious (score 30 or more) |
-| 2 | error, or `--fetch` could not read the whole page and the score is low |
+| 2 | error (including output that cannot be written), or `--fetch` could not read the whole page and the score is low |
 
 ## What is checked
 
@@ -55,7 +55,7 @@ still listed, without points (`"points": 0` in JSON).
 
 | Check | Points | Needs `--fetch` |
 |-------|-------:|:---:|
-| Host imitates a listed brand (lookalike characters, one typo, brand inside another domain or subdomain) | 30 to 45 | |
+| Host imitates a listed brand (lookalike characters, one typo, `i` for `l`, brand inside another domain or subdomain, joined with a sign-in word, its exact name on an unlisted ending, or a customer's name on shared hosting) | 30 to 45 | |
 | `@` in front of the real host, more if it looks like a domain | 35 + 10 | |
 | IP address as the host, more if disguised (`http://167772161/`) | 35 + 15 | |
 | Punycode host, more if one label mixes alphabets | 20 + 25 | |
@@ -82,7 +82,11 @@ Fetching only ever adds points to the offline score. With `--json`,
 - The connection goes to the exact address that was checked, so a second DNS
   answer cannot redirect it. The certificate is still checked against the name.
 - Every redirect is checked again. At most 5 are followed.
-- 10 seconds for the whole fetch, 1 MiB of page.
+- 10 seconds for the whole check, 1 MiB of page. The download gets 8 of them.
+- Only the character sets in the web's Encoding Standard are used. Any other
+  name a server gives is ignored, as a browser ignores it.
+- A `Refresh` header or meta refresh is reported and not followed, so the page
+  does not count as fully read.
 - GET only. No cookies, credentials or referrer. No JavaScript is run, no form
   is submitted, and no script, image or stylesheet is downloaded.
 - Proxy environment variables are ignored, so `--fetch` needs direct access.
@@ -90,7 +94,7 @@ Fetching only ever adds points to the offline score. With `--json`,
 
 Text from links and pages is stripped of control and formatting characters
 before it is printed. Colour is used only on a terminal, and never when
-`NO_COLOR` is set or `TERM=dumb`.
+`NO_COLOR` is set or `TERM=dumb`. The colors are made for dark terminals.
 
 ## How well it does
 
@@ -112,8 +116,8 @@ Missed:
 False alarms:
 
 - a home router's admin page, because the host is an IP address (35)
-- a brand's own second domain that is not in its list (30)
 - a site that signs in through a separate identity provider (50)
+- a brand's own second domain that is not in the list (30)
 
 I wrote these samples alongside the rules, so they show how the tool behaves,
 not how accurate it is on real traffic. It has not been measured against live
@@ -121,6 +125,15 @@ or collected phishing data.
 
 ## Other limits
 
+- A link nested inside another link (`?url=http://...`) is not read. Only the
+  outer link is scored.
+- Pages built on `sites.google.com` and similar share the company's own host
+  name, so the address alone says nothing. The same is true of path-style
+  storage links such as `s3.amazonaws.com/bucket/`.
+- Known false alarm: a listed brand's name on an ending that is not in the list
+  scores 30, even when the brand owns it, such as `netflix.de`. Brands own more
+  domains than the list holds, and the address alone cannot tell them from
+  `paypal.xyz`.
 - The brand list is short (`phishing_detector/brands.py`). Unlisted brands are
   not recognised, and unlisted domains of listed brands can raise an alarm.
 - "Another domain" uses a short built-in suffix list, not the full Public

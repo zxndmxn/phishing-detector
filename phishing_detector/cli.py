@@ -3,7 +3,9 @@
 import argparse
 import json
 import os
+import shutil
 import sys
+import textwrap
 
 from . import __version__, urls
 from .score import analyse
@@ -29,25 +31,45 @@ def use_color(stream, no_color):
     return stream.isatty()
 
 
-def render(report, color):
+def wrap(text, width, first="", rest="  "):
+    """Lines of first + text, continuation lines indented. No width: one line."""
+    if not width:
+        return [first + text]
+    room = max(width - len(rest), 20) + len(rest)
+    return textwrap.wrap(text, room, initial_indent=first, subsequent_indent=rest,
+                         break_on_hyphens=False) or [first]
+
+
+def render(report, color, width=None):
     def paint(code, text):
         return code + text + RESET if color else text
 
-    lines = [paint(ACCENT, clean(report.url))]
+    lines = [paint(ACCENT, line) for line in wrap(clean(report.url), width)]
     if report.final_url and report.final_url != report.url:
-        lines.append(paint(ACCENT, "  -> " + clean(report.final_url)))
-    lines.append(paint((BAD if report.verdict == "suspicious" else GOOD) + BOLD, f"Score {report.score}/100  {report.verdict.upper()}"))
+        lines += [paint(ACCENT, line) for line in wrap(clean(report.final_url), width, "  -> ", "     ")]
+    lines.append(paint((BAD if report.verdict == "suspicious" else GOOD) + BOLD,
+                       f"Score {report.score}/100  {report.verdict.upper()}"))
     for reason in report.reasons:
         # A reason found after the score reached 100 has no points to show.
         points = "+%-3d" % reason["points"] if reason["points"] else " " * 4
-        lines.append(f"  {paint(POINTS, points)} {clean(reason['reason'])}")
+        first, *more = wrap(clean(reason["reason"]), width, f"  {points} ", " " * 7)
+        lines += [f"  {paint(POINTS, points)}{first[6:]}", *more]
     if not report.reasons:
         lines.append("  no signs found by the checks that ran")
     for item in report.not_checked:
-        lines.append(paint(DIM, f"  not checked: {clean(item['check'], 120)} ({clean(item['why'], 240)})"))
+        text = f"not checked: {clean(item['check'], 120)} ({clean(item['why'], 240)})"
+        lines += [paint(DIM, line) for line in wrap(text, width, "  ", "    ")]
     if report.verdict == "low":
-        lines.append(report.disclaimer)
+        lines += wrap(report.disclaimer, width)
     return "\n".join(lines) + "\n"
+
+
+def emit(stream, text):
+    """Write text, escaping what the stream's encoding cannot show."""
+    if stream is None:
+        raise OSError("no output stream")
+    encoding = getattr(stream, "encoding", None) or "utf-8"
+    stream.write(text.encode(encoding, "backslashreplace").decode(encoding))
 
 
 class Parser(argparse.ArgumentParser):
@@ -55,11 +77,16 @@ class Parser(argparse.ArgumentParser):
         self.print_usage(sys.stderr)
         self.exit(2, f"{self.prog}: error: {clean(message)}\n")
 
+    def _print_message(self, message, file=None):    # argparse would hide write errors
+        if message:
+            emit(file or sys.stderr, message)
+
 
 def build_parser():
     p = Parser(prog="phishing-detector", allow_abbrev=False,
                description="Score how suspicious a link is, with reasons.",
-               epilog="Exit codes: 0 low, 1 suspicious, 2 error. A low score does not mean safe.")
+               epilog="Exit codes: 0 low, 1 suspicious, 2 error, including a --fetch that could not read "
+                      "the whole page and scored low. A low score does not mean safe.")
     p.add_argument("url", help="the link to score (quote it)")
     p.add_argument("--fetch", action="store_true",
                    help="also download the page and check it (the site sees your address)")
@@ -79,9 +106,10 @@ def run(argv, **options):
     except Exception as error:      # a traceback would exit 1, which means "suspicious"
         return _fail(args, f"internal error: {type(error).__name__}")
     if args.json:
-        print(json.dumps(report.as_dict(), indent=2))
+        emit(sys.stdout, json.dumps(report.as_dict(), indent=2) + "\n")
     else:
-        sys.stdout.write(render(report, use_color(sys.stdout, args.no_color)))
+        width = shutil.get_terminal_size().columns if sys.stdout.isatty() else None
+        emit(sys.stdout, render(report, use_color(sys.stdout, args.no_color), width))
     if report.verdict == "suspicious":
         return 1
     # A fetch that was asked for and did not read the page is not a "low" result.
@@ -90,19 +118,29 @@ def run(argv, **options):
 
 def _fail(args, message):
     if args.json:
-        print(json.dumps({"error": message}))
+        emit(sys.stdout, json.dumps({"error": message}) + "\n")
     else:
-        print("error:", clean(message), file=sys.stderr)
+        emit(sys.stderr, f"error: {clean(message)}\n")
     return 2
 
 
 def main():
+    """Any failure, including one while writing the result, exits 2."""
     try:
-        code = run(sys.argv[1:])
+        try:
+            code = run(sys.argv[1:])
+        except SystemExit as stop:          # argparse: --help, --version, bad usage
+            code = stop.code
+        if sys.stdout is None:
+            raise OSError("standard output is closed")
         sys.stdout.flush()
-    except KeyboardInterrupt:
+    except BaseException as error:
         code = 2
-    except BrokenPipeError:
-        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
-        code = 2
+        try:
+            if sys.stderr is not None:
+                sys.stderr.write(f"error: could not finish ({type(error).__name__})\n")
+                sys.stderr.flush()
+        except Exception:
+            pass
+        os._exit(code)          # a normal exit would retry the failed write and complain
     sys.exit(code)

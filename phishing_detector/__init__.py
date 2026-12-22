@@ -1,3 +1,3 @@
 """Score a URL or page for phishing signs."""
 
-__version__ = "0.1.2"
+__version__ = "0.1.3"
