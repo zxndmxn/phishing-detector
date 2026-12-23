@@ -14,14 +14,11 @@ README = (ROOT / "README.md").read_text(encoding="utf-8")
 
 
 class Readme(unittest.TestCase):
-    def test_opens_with_a_true_example_then_the_author(self):
-        title, rest = README.split("\n\n", 1)
-        self.assertEqual(title, "# phishing-detector")
-        self.assertTrue(rest.startswith("```\n$ phishing-detector "))
-        block, after = rest[4:].split("\n```\n", 1)
+    def test_first_example_is_true(self):
+        self.assertTrue(README.startswith("# phishing-detector\n"))
+        block = README.split("\n```\n$ phishing-detector ", 1)[1].split("\n```\n", 1)[0]
         command, shown = block.split("\n", 1)
         self.assertEqual(run([command.split()[-1]])[1], shown + "\n")
-        self.assertTrue(after.lstrip().startswith("By [zxndmxn]"))
 
     def test_says_a_low_score_is_not_safety(self):
         self.assertIn("A low score does not mean a link is safe.", README)

@@ -1,5 +1,15 @@
 # phishing-detector
 
+**Takes a link apart and shows why it smells wrong, point by point.**
+
+<img src="docs/hero.svg" width="480" alt="paypa1-secure spelled out in tiles, the digit 1 posing as the letter l">
+
+Scores a link 0 to 100 and gives a reason for every point.
+
+**A low score does not mean a link is safe.** It means the checks that ran found little.
+
+## Try it
+
 ```
 $ phishing-detector http://paypa1-secure.test:8081/login
 http://paypa1-secure.test:8081/login
@@ -9,18 +19,9 @@ Score 60/100  SUSPICIOUS
   not checked: page and certificate (offline run; use --fetch)
 ```
 
-By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev)
-
-A command-line tool that scores how suspicious a link looks, from 0 to 100,
-and gives a reason for every point.
-
-**A low score does not mean a link is safe.** It means the checks that ran
-found little. A phishing page on a hacked but ordinary-looking site, or one
-that builds itself with JavaScript, can score 0.
-
 ## Install
 
-Python 3.12 or newer, no third-party packages at run time.
+Python 3.12+, no third-party packages.
 
 ```
 git clone https://github.com/zxndmxn/phishing-detector
@@ -30,7 +31,7 @@ python3 -m phishing_detector 'http://example.com'
 
 `pipx install .` adds the `phishing-detector` command.
 
-## Usage
+## Use
 
 ```
 phishing-detector [--fetch] [--json] [--no-color] URL
@@ -42,13 +43,31 @@ Quote the URL. Without `--fetch` nothing touches the network.
 and your DNS resolver sees the name. A link made for one recipient may tell the
 sender that it was opened. Use it only where you are authorized to.
 
+## How well it does
+
+`samples/` holds 26 made-up, labelled links and pages.
+`python3 samples/evaluate.py` scores them:
+
+| | Total | Wrong |
+|---|---:|---:|
+| Phishing samples | 14 | 3 missed |
+| Benign samples | 12 | 3 false alarms |
+
+These samples were written alongside the rules, so this shows behaviour, not real-world accuracy.
+
+<details>
+<summary><b>Exit codes</b></summary>
+
 | Exit | Meaning |
 |-----:|---------|
 | 0 | low (score under 30) |
 | 1 | suspicious (score 30 or more) |
 | 2 | error (including output that cannot be written), or `--fetch` could not read the whole page and the score is low |
 
-## What is checked
+</details>
+
+<details>
+<summary><b>What is checked, and the points</b></summary>
 
 Each check counts once. The score stops at 100: reasons found after that are
 still listed, without points (`"points": 0` in JSON).
@@ -73,7 +92,10 @@ Anything that could not be checked is listed as `not checked` with the reason.
 Fetching only ever adds points to the offline score. With `--json`,
 `page_checked` is true only when the whole intended page was read.
 
-## How fetching is limited
+</details>
+
+<details>
+<summary><b>How fetching is limited</b></summary>
 
 - Only public addresses. Loopback, private, link-local, carrier-grade NAT,
   multicast, reserved and cloud metadata addresses are refused, including
@@ -96,15 +118,10 @@ Text from links and pages is stripped of control and formatting characters
 before it is printed. Colour is used only on a terminal, and never when
 `NO_COLOR` is set or `TERM=dumb`. The colors are made for dark terminals.
 
-## How well it does
+</details>
 
-`samples/` holds 26 made-up, labelled links and pages.
-`python3 samples/evaluate.py` scores them:
-
-| | Total | Wrong |
-|---|---:|---:|
-| Phishing samples | 14 | 3 missed |
-| Benign samples | 12 | 3 false alarms |
+<details>
+<summary><b>What it misses</b></summary>
 
 Missed:
 
@@ -123,8 +140,6 @@ I wrote these samples alongside the rules, so they show how the tool behaves,
 not how accurate it is on real traffic. It has not been measured against live
 or collected phishing data.
 
-## Other limits
-
 - A link nested inside another link (`?url=http://...`) is not read. Only the
   outer link is scored.
 - Pages built on `sites.google.com` and similar share the company's own host
@@ -142,7 +157,10 @@ or collected phishing data.
   the one a browser gets.
 - The score is a fixed set of weights chosen by judgment, not a probability.
 
-## Development
+</details>
+
+<details>
+<summary><b>Build and test</b></summary>
 
 ```
 python3 -m unittest
@@ -152,12 +170,10 @@ Tests use made-up `.test` names and a local server, and need the `openssl`
 command. The hook that lets them reach that server is a Python argument. No
 flag, environment variable or config file sets it.
 
-## Rules
+</details>
 
-- Small, single-purpose, works end to end before it grows.
-- Tests for the core logic. No telemetry.
-- Use only on systems you own or are authorized to test.
+---
 
-## License
+Use it only on systems you own or are authorized to test.
 
-MIT
+By [zxndmxn](https://github.com/zxndmxn) · [kamas.dev](https://kamas.dev) · [MIT](LICENSE)
